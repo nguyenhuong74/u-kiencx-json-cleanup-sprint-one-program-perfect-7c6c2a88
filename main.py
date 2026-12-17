@@ -54,6 +54,20 @@ REQUIRED_TOKENS = (
     "process.stdout.write",
 )
 
+# The judged program must write only the JSON array: any logging or
+# debug output would corrupt stdout, and stderr noise fails clean
+# runs, so reject these tokens outright instead of shipping them.
+FORBIDDEN_TOKENS = (
+    "console.",
+    "process.stderr",
+    "process.exit",
+    "debugger",
+    "require('node:child_process')",
+    "require('node:http')",
+    "require('node:https')",
+    "require('node:net')",
+)
+
 
 def validate(text: str) -> None:
     """Check the entry against the gate before writing anything."""
@@ -65,6 +79,24 @@ def validate(text: str) -> None:
     for token in REQUIRED_TOKENS:
         if token not in text:
             raise ValueError(f"entry is missing required token: {token}")
+    for token in FORBIDDEN_TOKENS:
+        if token in text:
+            raise ValueError(f"entry contains forbidden token: {token}")
+    # Exactly one stdout write, and the pipeline stages must appear
+    # in order (read stdin -> dedupe via Map -> sort -> write), so
+    # a scrambled edit cannot pass token checks yet break the run.
+    if text.count("process.stdout.write") != 1:
+        raise ValueError("entry must contain exactly one stdout write")
+    stage_positions = [
+        text.index("readFileSync(0, 'utf8')"),
+        text.index("new Map()"),
+        text.index("(a.id > b.id) - (a.id < b.id)"),
+        text.index("process.stdout.write"),
+    ]
+    if stage_positions != sorted(stage_positions):
+        raise ValueError("entry stages out of order: read, dedupe, sort, write")
+    if not text.endswith("\n"):
+        raise ValueError("entry must end with a newline")
 
 
 def main() -> None:
